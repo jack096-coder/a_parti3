@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>拉塞福 α 粒子金箔散射實驗</title>
+    <style>
+        /* (1) 所有字體統一為 20pt */
+        body { 
+            font-family: 'Segoe UI', Tahoma, sans-serif; 
+            background-color: #050505; 
+            color: #eee; 
+            margin: 0; 
+            overflow: hidden; 
+            user-select: none; 
+            font-size: 20pt; 
+        }
+        
+        /* 控制面板列，使用 flex-wrap 避免字體變大後超出螢幕 */
+        #controls {
+            position: absolute; top: 0; left: 0; right: 0; 
+            background: rgba(20, 20, 20, 0.95);
+            padding: 15px 20px; display: flex; flex-wrap: wrap; 
+            align-items: center; gap: 25px; border-bottom: 2px solid #444; z-index: 10;
+        }
+        .control-group { display: flex; align-items: center; gap: 10px; font-size: 20pt; }
+        
+        /* 滑桿(血條)樣式加大 */
+        input[type="range"] { 
+            width: 180px; 
+            height: 12px;
+            cursor: pointer; 
+            accent-color: #00ffcc; 
+        }
+        /* 特別將速度血條改為紅色系以作區別 */
+        #speedSlider { accent-color: #ff4d4d; }
+
+        input[type="radio"], input[type="checkbox"] {
+            width: 24px; height: 24px; cursor: pointer;
+        }
+        label { cursor: pointer; }
+
+        button { 
+            background-color: #4da6ff; color: white; border: none; 
+            padding: 10px 20px; border-radius: 8px; cursor: pointer; 
+            font-weight: bold; font-size: 20pt; 
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            transition: background 0.2s;
+        }
+        button:hover { background-color: #1a8cff; }
+        #resetBtn { background-color: #ff3333; }
+        #resetBtn:hover { background-color: #cc0000; }
+        #singleFireBtn { background-color: #ff9900; }
+        #singleFireBtn:hover { background-color: #cc7a00; }
+
+        /* 實驗名稱標題 (6) */
+        #title-overlay {
+            position: absolute;
+            top: 100px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 28pt;
+            font-weight: bold;
+            color: #ffcc00;
+            text-shadow: 0px 4px 10px rgba(0,0,0,0.8);
+            pointer-events: none;
+            z-index: 2;
+            letter-spacing: 2px;
+        }
+
+        #stats-panel {
+            position: absolute; top: 180px; right: 20px; background: rgba(0, 0, 0, 0.8);
+            border: 1px solid #555; border-radius: 10px; padding: 20px; z-index: 5; font-size: 20pt;
+        }
+        .stat-row { margin-bottom: 15px; }
+        .stat-value { font-weight: bold; color: #00ffcc; font-family: monospace; font-size: 24pt; }
+        .highlight { color: #ffcc00; }
+        
+        #info-overlay {
+            position: absolute; bottom: 20px; left: 20px; color: rgba(255,255,255,0.6); 
+            font-size: 20pt; pointer-events: none; text-shadow: 1px 1px 2px #000;
+        }
+
+        canvas { display: block; }
+    </style>
+</head>
+<body>
+
+    <div id="title-overlay">拉塞福 α 粒子金箔散射實驗</div>
+
+    <div id="controls">
+        <button id="resetBtn">↻ 重置</button>
+        
+        <div class="control-group">
+            <label for="speedSlider">🚀 飛行速度:</label>
+            <input type="range" id="speedSlider" min="2" max="150" value="35" title="調整粒子飛行快慢">
+        </div>
+
+        <div class="control-group" style="background: rgba(255,255,255,0.1); padding: 5px 15px; border-radius: 8px;">
+            <label><input type="radio" name="fireMode" value="auto" checked> 連續發射</label>
+            <label style="margin-left: 15px;"><input type="radio" name="fireMode" value="single"> 單獨發射</label>
+        </div>
+
+        <div id="autoControls" class="control-group">
+            <label for="intervalSlider">發射間隔:</label>
+            <input type="range" id="intervalSlider" min="10" max="120" value="40">
+        </div>
+
+        <div id="singleControls" class="control-group" style="display: none;">
+            <button id="singleFireBtn">🎯 發射一顆</button>
+        </div>
+
+        <div class="control-group" style="margin-left: auto;">
+            <label><input type="checkbox" id="keepTrails" checked> 保留軌跡</label>
+        </div>
+    </div>
+
+    <div id="stats-panel">
+        <div class="stat-row">總發射數量: <span id="stat-total" class="stat-value">0</span></div>
+        <div class="stat-row">大角度 (>90°) 數量: <span id="stat-large" class="stat-value highlight">0</span></div>
+        <hr style="border-color: #555; margin: 20px 0;">
+        <div class="stat-row">撞擊參數 ($b$): <span id="stat-b" class="stat-value">0 fm</span></div>
+    </div>
+
+    <div id="info-overlay">💡 提示：滑鼠/觸控直接拖曳左側「α 粒子槍」可調整高低。</div>
+
+    <canvas id="simCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('simCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // UI 綁定
+        const elTotal = document.getElementById('stat-total');
+        const elLarge = document.getElementById('stat-large');
+        const elB = document.getElementById('stat-b');
+        const intervalSlider = document.getElementById('intervalSlider');
+        const speedSlider = document.getElementById('speedSlider'); // 新增的速度血條
+        const keepTrailsCb = document.getElementById('keepTrails');
+        
+        // 模式切換邏輯
+        const modeRadios = document.getElementsByName('fireMode');
+        const autoControls = document.getElementById('autoControls');
+        const singleControls = document.getElementById('singleControls');
+        let currentMode = 'auto';
+
+        modeRadios.forEach(radio => {
+            radio.addEventListener('change', (e) => {
+                currentMode = e.target.value;
+                if (currentMode === 'auto') {
+                    autoControls.style.display = 'flex';
+                    singleControls.style.display = 'none';
+                } else {
+                    autoControls.style.display = 'none';
+                    singleControls.style.display = 'flex';
+                }
+            });
+        });
+
+        document.getElementById('singleFireBtn').addEventListener('click', fireParticle);
+
+        // 真實物理常數 (SI Units)
+        const m_alpha = 6.64e-27;    
+        const q_alpha = 3.20e-19;    
+        const q_Au = 1.26e-17;       
+        const k_coulomb = 8.99e9;    
+        const v0 = 1.5e7;            
+        const nucleus_r_real = 7e-15;
+        
+        const METERS_PER_PIXEL = 1.5e-15; 
+        const PIXELS_PER_METER = 1 / METERS_PER_PIXEL;
+        const dt = 1e-23;            
+        
+        let width, height;
+        let originX, originY; 
+        
+        let particles = [];
+        let savedTrails = [];
+        let angleDisplays = []; 
+        
+        let totalFired = 0, largeScattered = 0;
+        let frameCounter = 0;
+        let particleGlobalId = 0;
+        let newestParticleId = -1; 
+
+        // 加大槍的尺寸以配合 20pt 字體
+        let gun = { x: 40, y: 0, w: 140, h: 56, isDragging: false };
+
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+            originX = width * 0.7;
+            originY = height / 2 + 50; // 稍微往下移，避開標題
+            if (!gun.isDragging && gun.y === 0) gun.y = originY;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // 原有滑鼠事件
+        canvas.addEventListener('mousedown', e => {
+            if (e.clientX >= gun.x && e.clientX <= gun.x + gun.w && Math.abs(e.clientY - gun.y) <= gun.h/2) {
+                gun.isDragging = true; canvas.style.cursor = 'grabbing';
+            }
+        });
+        window.addEventListener('mousemove', e => {
+            if (gun.isDragging) {
+                gun.y = Math.max(120, Math.min(height - 60, e.clientY));
+                let b_pixels = originY - gun.y;
+                let b_fm = (b_pixels * METERS_PER_PIXEL * 1e15).toFixed(1);
+                elB.textContent = Math.abs(b_fm) + " fm";
+            } else if (e.clientX >= gun.x && e.clientX <= gun.x + gun.w && Math.abs(e.clientY - gun.y) <= gun.h/2) {
+                canvas.style.cursor = 'grab';
+            } else {
+                canvas.style.cursor = 'default';
+            }
+        });
+        window.addEventListener('mouseup', () => { gun.isDragging = false; canvas.style.cursor = 'default'; });
+
+        // ========== 新增：觸控事件支援 ==========
+        canvas.addEventListener('touchstart', e => {
+            let touch = e.touches[0];
+            if (touch.clientX >= gun.x && touch.clientX <= gun.x + gun.w && Math.abs(touch.clientY - gun.y) <= gun.h/2) {
+                gun.isDragging = true;
+                e.preventDefault(); // 阻擋畫面預設滾動行為
+            }
+        }, { passive: false });
+
+        window.addEventListener('touchmove', e => {
+            if (gun.isDragging) {
+                let touch = e.touches[0];
+                gun.y = Math.max(120, Math.min(height - 60, touch.clientY));
+                let b_pixels = originY - gun.y;
+                let b_fm = (b_pixels * METERS_PER_PIXEL * 1e15).toFixed(1);
+                elB.textContent = Math.abs(b_fm) + " fm";
+                e.preventDefault(); // 阻擋拖曳時畫面滾動
+            }
+        }, { passive: false });
+
+        window.addEventListener('touchend', () => { gun.isDragging = false; });
+        window.addEventListener('touchcancel', () => { gun.isDragging = false; });
+        // =======================================
+
+        document.getElementById('resetBtn').addEventListener('click', () => {
+            particles = []; savedTrails = []; angleDisplays = [];
+            totalFired = 0; largeScattered = 0; newestParticleId = -1;
+            updateStats();
+        });
+
+        function updateStats() {
+            elTotal.textContent = totalFired;
+            elLarge.textContent = largeScattered;
+        }
+
+        function fireParticle() {
+            totalFired++; updateStats();
+            let startX_m = (gun.x + gun.w - originX) * METERS_PER_PIXEL;
+            let startY_m = (gun.y - originY) * METERS_PER_PIXEL;
+            
+            let pid = particleGlobalId++;
+            newestParticleId = pid; 
+            
+            particles.push({
+                id: pid,
+                x: startX_m, y: startY_m,
+                vx: v0, vy: 0,
+                // 發射點設為槍口最前端
+                path: [{x: gun.x + gun.w + 12, y: gun.y}], 
+                isAlive: true
+            });
+        }
+
+        // (5) 美化後的 a粒子槍
+        function drawGun() {
+            ctx.save();
+            
+            // 繪製槍身 (金屬漸層)
+            let grad = ctx.createLinearGradient(gun.x, gun.y - gun.h/2, gun.x, gun.y + gun.h/2);
+            grad.addColorStop(0, gun.isDragging ? '#999' : '#b3b3b3');
+            grad.addColorStop(0.3, gun.isDragging ? '#ccc' : '#e6e6e6');
+            grad.addColorStop(1, gun.isDragging ? '#555' : '#666666');
+            
+            ctx.fillStyle = grad;
+            ctx.strokeStyle = '#222';
+            ctx.lineWidth = 3;
+            
+            // 圓角矩形槍身
+            ctx.beginPath();
+            if(ctx.roundRect) {
+                ctx.roundRect(gun.x, gun.y - gun.h/2, gun.w, gun.h, 10);
+            } else {
+                ctx.rect(gun.x, gun.y - gun.h/2, gun.w, gun.h);
+            }
+            ctx.fill();
+            ctx.stroke();
+            
+            // 繪製槍管/發射口
+            ctx.fillStyle = '#333';
+            ctx.fillRect(gun.x + gun.w, gun.y - 12, 18, 24);
+            ctx.strokeRect(gun.x + gun.w, gun.y - 12, 18, 24);
+
+            // 繪製放射源核心 (發出紅光)
+            ctx.fillStyle = '#ffb3b3';
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = '#ff0000';
+            ctx.fillRect(gun.x + gun.w + 16, gun.y - 6, 6, 12);
+            ctx.shadowBlur = 0; // 重置光暈
+            
+            // 槍身上的文字 (配合 20pt)
+            ctx.fillStyle = '#111';
+            ctx.font = 'bold 20pt sans-serif'; 
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('α 粒子槍', gun.x + gun.w / 2, gun.y);
+            
+            // 輔助瞄準虛線
+            ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+            ctx.setLineDash([10, 10]);
+            ctx.beginPath(); 
+            ctx.moveTo(gun.x + gun.w + 25, gun.y); 
+            ctx.lineTo(width, gun.y); 
+            ctx.stroke();
+            ctx.setLineDash([]);
+            
+            ctx.restore();
+        }
+
+        function drawAtom() {
+            // (2) 電子雲邊界：白色、虛線加粗倍增
+            ctx.beginPath();
+            ctx.arc(originX, originY, 400, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
+            ctx.fill();
+            
+            ctx.strokeStyle = '#ffffff'; // 純白色
+            ctx.lineWidth = 4;           // 寬度加倍
+            ctx.setLineDash([15, 20]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.lineWidth = 1;
+
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+            ctx.font = '20pt sans-serif'; 
+            ctx.textAlign = 'center';
+            ctx.fillText('金原子電子雲邊界', originX, originY - 420);
+
+            // 原子核
+            ctx.beginPath();
+            let nucleus_px = (nucleus_r_real * PIXELS_PER_METER); 
+            ctx.arc(originX, originY, Math.max(nucleus_px, 5), 0, Math.PI * 2); 
+            ctx.fillStyle = '#ffcc00';
+            ctx.shadowBlur = 25; ctx.shadowColor = '#ffcc00';
+            ctx.fill(); ctx.shadowBlur = 0;
+            
+            ctx.textAlign = 'left';
+            ctx.fillText('原子核', originX + 25, originY + 8);
+        }
+
+        function animate() {
+            ctx.clearRect(0, 0, width, height);
+            let currentTime = performance.now();
+
+            // (4) 根據模式決定是否自動發射
+            if (currentMode === 'auto') {
+                frameCounter++;
+                if (frameCounter >= parseInt(intervalSlider.value)) {
+                    fireParticle();
+                    frameCounter = 0;
+                }
+            }
+
+            drawAtom();
+
+            // (3) 讀取速度血條，控制每一幀的運算次數
+            let stepsPerFrame = parseInt(speedSlider.value);
+
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                if (!p.isAlive) continue;
+
+                for (let step = 0; step < stepsPerFrame; step++) {
+                    let rSq = p.x*p.x + p.y*p.y;
+                    let r = Math.sqrt(rSq);
+                    
+                    if (r < nucleus_r_real) {
+                        p.vx = -p.vx; 
+                        p.x += p.vx * dt;
+                        continue;
+                    }
+
+                    let force = (k_coulomb * q_alpha * q_Au) / rSq;
+                    let a = force / m_alpha;
+                    let ax = a * (p.x / r);
+                    let ay = a * (p.y / r);
+
+                    p.vx += ax * dt;
+                    p.vy += ay * dt;
+                    p.x += p.vx * dt;
+                    p.y += p.vy * dt;
+                }
+
+                let px = originX + p.x * PIXELS_PER_METER;
+                let py = originY + p.y * PIXELS_PER_METER;
+
+                p.path.push({x: px, y: py});
+
+                if (px < -100 || px > width + 100 || py < -100 || py > height + 100) {
+                    p.isAlive = false;
+                    
+                    let angleDeg = Math.abs(Math.atan2(p.vy, p.vx) * 180 / Math.PI);
+                    if (angleDeg > 90) { largeScattered++; updateStats(); }
+
+                    let textX = Math.max(30, Math.min(width - 200, px));
+                    let textY = Math.max(80, Math.min(height - 40, py));
+                    
+                    angleDisplays.push({
+                        text: `偏轉: ${angleDeg.toFixed(1)}°`,
+                        x: textX,
+                        y: textY,
+                        expireTime: currentTime + 10000 
+                    });
+
+                    if (keepTrailsCb.checked) {
+                        savedTrails.push(p.path);
+                        if (savedTrails.length > 200) savedTrails.shift(); 
+                    }
+                    particles.splice(i, 1);
+                }
+            }
+
+            // 繪製歷史軌跡
+            if (keepTrailsCb.checked) {
+                ctx.beginPath(); ctx.strokeStyle = 'rgba(0, 255, 204, 0.15)'; ctx.lineWidth = 2;
+                for (let trail of savedTrails) {
+                    if(trail.length < 2) continue;
+                    ctx.moveTo(trail[0].x, trail[0].y);
+                    for (let i = 1; i < trail.length; i++) ctx.lineTo(trail[i].x, trail[i].y);
+                }
+                ctx.stroke();
+            } else savedTrails = [];
+
+            // 繪製飛行中的粒子
+            for (let p of particles) {
+                if (p.path.length > 1) {
+                    let isNewest = (p.id === newestParticleId);
+                    
+                    ctx.beginPath(); 
+                    ctx.strokeStyle = isNewest ? 'rgba(255, 50, 50, 0.9)' : 'rgba(0, 255, 204, 0.8)'; 
+                    ctx.lineWidth = isNewest ? 4 : 2; 
+                    ctx.moveTo(p.path[0].x, p.path[0].y);
+                    for (let pt of p.path) ctx.lineTo(pt.x, pt.y);
+                    ctx.stroke();
+                    
+                    let currentPx = p.path[p.path.length-1].x;
+                    let currentPy = p.path[p.path.length-1].y;
+                    ctx.beginPath(); 
+                    ctx.fillStyle = isNewest ? '#ff6666' : '#ffffff';
+                    ctx.arc(currentPx, currentPy, 4, 0, Math.PI*2); 
+                    ctx.fill();
+                }
+            }
+
+            // 繪製散射角度文字 (維持 10 秒)
+            ctx.textAlign = 'left';
+            ctx.font = 'bold 20pt sans-serif'; // 配合全域 20pt
+            for (let i = angleDisplays.length - 1; i >= 0; i--) {
+                let ad = angleDisplays[i];
+                if (currentTime > ad.expireTime) {
+                    angleDisplays.splice(i, 1);
+                } else {
+                    let timeLeft = ad.expireTime - currentTime;
+                    let alpha = timeLeft < 2000 ? timeLeft / 2000 : 1; 
+                    ctx.fillStyle = `rgba(255, 204, 0, ${alpha})`;
+                    ctx.fillText(ad.text, ad.x, ad.y);
+                }
+            }
+
+            drawGun();
+            requestAnimationFrame(animate);
+        }
+        
+        elB.textContent = Math.abs((originY - gun.y) * METERS_PER_PIXEL * 1e15).toFixed(1) + " fm";
+        animate();
+    </script>
+</body>
+</html>
